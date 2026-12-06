@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
@@ -14,7 +14,10 @@ cloudinary.config({
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  pingTimeout: 60000,
+  pingInterval: 25000
+});
 
 const PORT = process.env.PORT || 3000;
 
@@ -23,7 +26,6 @@ app.use(express.json({ limit: '10mb' }));
 
 const upload = multer({ dest: 'uploads/' });
 
-// Чтение ключей из файла keys.json (не трогаем схему)
 let HARDCODED_KEYS = ['MLK26-POGR-EBNY-AK01'];
 try {
   HARDCODED_KEYS = require('./keys.json');
@@ -106,7 +108,7 @@ app.post('/api/rooms/create', (req, res) => {
   rooms[pin] = {
     pin,
     questions,
-    players: {},
+    players: {}, // храним по нормализованному имени, чтобы не терять при реконнекте
     currentQuestionIndex: -1,
     questionActive: false,
     answersCount: 0,
@@ -119,6 +121,10 @@ app.post('/api/rooms/create', (req, res) => {
 
   res.json({ success: true, pin });
 });
+
+function getActivePlayersList(room) {
+  return Object.values(room.players).filter(p => !p.kicked);
+}
 
 io.on('connection', (socket) => {
   socket.on('host-join', async ({ pin }) => {
@@ -149,40 +155,94 @@ io.on('connection', (socket) => {
 
     socket.emit('init-host', {
       pin,
-      players: Object.values(room.players),
+      players: getActivePlayersList(room),
       qrCode: qrDataUrl,
       playerUrl: playerUrl,
       questionsCount: room.questions.length
     });
   });
 
-  socket.on('player-join', ({ pin, name }, callback) => {
-    const room = rooms[pin];
+  socket.on('player-join', ({ pin, name, isReconnect }, callback) => {
+    const cleanPin = (pin || '').trim();
+    const cleanName = (name || '').trim();
+    const room = rooms[cleanPin];
+
     if (!room) {
-      return callback({ success: false, message: 'Неверный PIN или игра не существует!' });
+      return callback({ success: false, message: 'Невірний PIN або гра не існує!' });
+    }
+    if (!cleanName) {
+      return callback({ success: false, message: 'Введіть ваше ім\'я!' });
     }
 
-    const existing = Object.values(room.players).find(p => p.name.toLowerCase() === name.toLowerCase());
-    if (existing) {
-      return callback({ success: false, message: 'Это имя уже занято в игре!' });
+    const nameKey = cleanName.toLowerCase();
+    let player = room.players[nameKey];
+
+    if (player) {
+      if (player.kicked) {
+        return callback({ success: false, message: 'Ви були видалені ведучим!' });
+      }
+      // Если игрок переподключается или заходит с тем же именем после обрыва связи
+      if (isReconnect || !player.connected) {
+        player.id = socket.id;
+        player.connected = true;
+      } else {
+        return callback({ success: false, message: 'Це ім\'я вже зайняте в грі!' });
+      }
+    } else {
+      player = {
+        id: socket.id,
+        name: cleanName,
+        score: 0,
+        hasAnswered: false,
+        connected: true,
+        kicked: false
+      };
+      room.players[nameKey] = player;
     }
 
-    const player = { id: socket.id, name, score: 0, hasAnswered: false };
-    room.players[socket.id] = player;
-    socket.join(`room_${pin}`);
-    socket.roomPin = pin;
+    socket.join(`room_${cleanPin}`);
+    socket.roomPin = cleanPin;
+    socket.playerKey = nameKey;
 
-    io.to(`room_${pin}`).emit('update-players', Object.values(room.players));
-    callback({ success: true });
+    io.to(`room_${cleanPin}`).emit('update-players', getActivePlayersList(room));
+
+    // Если игра уже идет и раунд активен — сразу отправляем текущий вопрос игроку
+    let activeQuestion = null;
+    if (room.questionActive && room.currentQuestionIndex >= 0 && !player.hasAnswered) {
+      const q = room.questions[room.currentQuestionIndex];
+      activeQuestion = {
+        type: q.type || 'quiz',
+        question: q.question,
+        image: q.image,
+        options: q.options,
+        questionIndex: room.currentQuestionIndex + 1,
+        totalQuestions: room.questions.length,
+        optionsCount: q.options.length,
+        timeLimit: room.timeLeft
+      };
+    }
+
+    callback({
+      success: true,
+      score: player.score,
+      hasAnswered: player.hasAnswered,
+      questionActive: room.questionActive,
+      activeQuestion
+    });
   });
 
   socket.on('kick-player', (playerId) => {
     const pin = socket.roomPin;
     const room = rooms[pin];
-    if (room && room.players[playerId]) {
-      delete room.players[playerId];
+    if (!room) return;
+
+    const playerEntry = Object.entries(room.players).find(([_, p]) => p.id === playerId);
+    if (playerEntry) {
+      const [key, player] = playerEntry;
+      player.kicked = true;
+      delete room.players[key];
       io.to(playerId).emit('kicked');
-      io.to(`room_${pin}`).emit('update-players', Object.values(room.players));
+      io.to(`room_${pin}`).emit('update-players', getActivePlayersList(room));
     }
   });
 
@@ -209,7 +269,7 @@ io.on('connection', (socket) => {
     } else {
       room.currentQuestionIndex++;
       if (room.currentQuestionIndex >= room.questions.length) {
-        const leaderboard = Object.values(room.players).sort((a, b) => b.score - a.score);
+        const leaderboard = getActivePlayersList(room).sort((a, b) => b.score - a.score);
         io.to(`room_${pin}`).emit('game-over', leaderboard);
         return;
       }
@@ -230,7 +290,7 @@ io.on('connection', (socket) => {
 
     Object.values(room.players).forEach(p => p.hasAnswered = false);
 
-    io.to(`room_${pin}`).emit('show-question', {
+    const payload = {
       type: q.type || 'quiz',
       question: q.question,
       image: q.image,
@@ -239,11 +299,18 @@ io.on('connection', (socket) => {
       timeLimit: room.timeLeft,
       questionIndex: room.currentQuestionIndex + 1,
       totalQuestions: room.questions.length
-    });
+    };
 
+    io.to(`room_${pin}`).emit('show-question', payload);
+
+    // Отправляем игроку и текст вопроса, и массив вариантов ответа
     io.to(`room_${pin}`).emit('show-question-player', {
       type: q.type || 'quiz',
+      question: q.question,
+      image: q.image,
+      options: q.options,
       questionIndex: room.currentQuestionIndex + 1,
+      totalQuestions: room.questions.length,
       optionsCount: q.options.length,
       timeLimit: room.timeLeft
     });
@@ -291,7 +358,7 @@ io.on('connection', (socket) => {
     const room = rooms[pin];
     if (!room || !room.questionActive) return;
 
-    const player = room.players[socket.id];
+    const player = room.players[socket.playerKey];
     if (!player || player.hasAnswered) return;
 
     player.hasAnswered = true;
@@ -308,17 +375,18 @@ io.on('connection', (socket) => {
       player.score += 500 + bonus;
     }
 
-    const sorted = Object.values(room.players).sort((a, b) => b.score - a.score);
-    const rank = sorted.findIndex(p => p.id === socket.id) + 1;
+    const sorted = getActivePlayersList(room).sort((a, b) => b.score - a.score);
+    const rank = sorted.findIndex(p => p.name === player.name) + 1;
 
     socket.emit('answer-result', { isCorrect, score: player.score, rank, total: sorted.length });
+    
+    const connectedPlayers = getActivePlayersList(room).filter(p => p.connected).length;
     io.to(`room_${pin}`).emit('answer-count-update', {
       answersCount: room.answersCount,
-      totalPlayers: Object.keys(room.players).length
+      totalPlayers: connectedPlayers || getActivePlayersList(room).length
     });
 
-    const totalPlayers = Object.keys(room.players).length;
-    if (room.answersCount >= totalPlayers && totalPlayers > 0) {
+    if (room.answersCount >= connectedPlayers && connectedPlayers > 0) {
       clearInterval(room.timer);
       endQuestion(pin);
     }
@@ -327,9 +395,10 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     const pin = socket.roomPin;
     const room = rooms[pin];
-    if (room && room.players[socket.id]) {
-      delete room.players[socket.id];
-      io.to(`room_${pin}`).emit('update-players', Object.values(room.players));
+    // НЕ удаляем игрока из комнаты, а просто помечаем как временно отключенного,
+    // чтобы при возврате в браузер или восстановлении 4G его очки не сгорели!
+    if (room && socket.playerKey && room.players[socket.playerKey]) {
+      room.players[socket.playerKey].connected = false;
     }
   });
 
@@ -338,7 +407,7 @@ io.on('connection', (socket) => {
     if (!room) return;
 
     room.questionActive = false;
-    const leaderboard = Object.values(room.players).sort((a, b) => b.score - a.score);
+    const leaderboard = getActivePlayersList(room).sort((a, b) => b.score - a.score);
 
     const currentQNum = room.currentQuestionIndex + 1;
     const isFinalQuestion = currentQNum === room.questions.length;
