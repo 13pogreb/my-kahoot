@@ -1,112 +1,330 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="uk">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>МОЇ ЛЮДИ kahoot! — Гравець</title>
   <script src="/socket.io/socket.io.js"></script>
   <style>
-    body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #46178f; color: #fff; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: 100vh; text-align: center; }
-    .brand { font-size: 32px; font-weight: bold; margin-top: 20px; letter-spacing: 1px; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: #46178f;
+      color: #fff;
+      margin: 0;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 100dvh;
+      text-align: center;
+    }
+    .header { width: 100%; display: flex; flex-direction: column; align-items: center; }
+    .brand { font-size: 26px; font-weight: 800; margin-top: 6px; letter-spacing: 0.5px; }
     .brand span { color: #f2a900; }
-    .card { background: rgba(255, 255, 255, 0.1); padding: 25px; border-radius: 12px; width: 85%; max-width: 400px; backdrop-filter: blur(10px); margin: auto; }
-    input[type="text"] { width: 100%; padding: 12px; margin: 10px 0; border-radius: 6px; border: none; font-size: 18px; text-align: center; box-sizing: border-box; }
-    .btn { background: #333; color: #fff; border: none; padding: 14px; width: 100%; border-radius: 6px; font-size: 18px; font-weight: bold; cursor: pointer; margin-top: 10px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 90%; max-width: 500px; margin: 20px auto; }
-    .ans-btn { height: 120px; border-radius: 8px; border: none; cursor: pointer; transition: transform 0.1s; font-size: 22px; font-weight: bold; color: #fff; display: flex; align-items: center; justify-content: center; }
-    .ans-btn:active { transform: scale(0.95); }
+    .player-badge {
+      display: none;
+      margin-top: 6px;
+      background: rgba(0, 0, 0, 0.25);
+      padding: 4px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #e0d4f5;
+    }
+    .card {
+      background: rgba(255, 255, 255, 0.12);
+      padding: 25px 20px;
+      border-radius: 16px;
+      width: 100%;
+      max-width: 420px;
+      backdrop-filter: blur(10px);
+      margin: auto;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+    }
+    input[type="text"], input[type="tel"] {
+      width: 100%;
+      padding: 14px;
+      margin: 10px 0;
+      border-radius: 10px;
+      border: none;
+      font-size: 18px;
+      font-weight: bold;
+      text-align: center;
+    }
+    .btn {
+      background: #333;
+      color: #fff;
+      border: none;
+      padding: 15px;
+      width: 100%;
+      border-radius: 10px;
+      font-size: 18px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 10px;
+    }
+    .btn:active { transform: scale(0.98); }
+
+    /* Экран вопроса */
+    #gameScreen {
+      display: none;
+      width: 100%;
+      max-width: 540px;
+      flex-direction: column;
+      gap: 12px;
+      margin: auto 0;
+    }
+    .question-box {
+      background: rgba(255, 255, 255, 0.14);
+      padding: 14px 16px;
+      border-radius: 14px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.15);
+    }
+    .q-meta {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #f2a900;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .q-text {
+      font-size: 19px;
+      font-weight: 700;
+      line-height: 1.3;
+      margin: 0;
+      word-wrap: break-word;
+    }
+    .q-img {
+      max-width: 100%;
+      max-height: 140px;
+      border-radius: 8px;
+      margin-top: 10px;
+      object-fit: contain;
+    }
+
+    /* Сетка ответов строго 1-в-1 с экраном проектора */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      width: 100%;
+    }
+    .ans-btn {
+      min-height: 115px;
+      padding: 12px 10px;
+      border-radius: 12px;
+      border: none;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.15s;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 4px 0 rgba(0,0,0,0.25);
+      word-break: break-word;
+    }
+    .ans-btn:active { transform: translateY(2px) scale(0.98); box-shadow: 0 2px 0 rgba(0,0,0,0.25); }
+    .ans-shape { font-size: 18px; opacity: 0.85; line-height: 1; }
+    .ans-label { font-size: 16px; font-weight: 700; line-height: 1.25; }
+    .ans-label.long-text { font-size: 13px; }
+
+    /* Порядок цветов как на проекторе: 0-Синий, 1-Красный, 2-Желтый, 3-Зеленый */
     .blue { background: #1368ce; }
     .red { background: #e21b3c; }
     .yellow { background: #d89e00; }
     .green { background: #26890c; }
-    #gameScreen, #waitingScreen, #resultScreen { display: none; }
-    .footer { font-size: 12px; opacity: 0.5; margin-bottom: 15px; letter-spacing: 1px; }
+
+    #waitingScreen, #resultScreen { display: none; }
+    .footer { font-size: 12px; opacity: 0.5; margin-top: 10px; letter-spacing: 1px; }
   </style>
 </head>
 <body>
-  <div class="brand">МОЇ ЛЮДИ <span>kahoot!</span></div>
+  <div class="header">
+    <div class="brand">МОЇ ЛЮДИ <span>kahoot!</span></div>
+    <div id="playerBadge" class="player-badge"></div>
+  </div>
 
   <div id="loginScreen" class="card">
-    <h2>Вхід у гру</h2>
-    <input type="text" id="pinInput" placeholder="PIN код (на екрані)">
-    <input type="text" id="nameInput" placeholder="Ваше ім'я">
-    <button class="btn" style="background: #26890c;" onclick="joinGame()">ПОЇХАЛИ</button>
-    <p id="loginErr" style="color: #ff4757; margin-top: 10px;"></p>
+    <h2 style="margin-top:0;">Вхід у гру</h2>
+    <input type="tel" id="pinInput" placeholder="PIN код (на екрані)" maxlength="6">
+    <input type="text" id="nameInput" placeholder="Ваше ім'я" maxlength="20">
+    <button class="btn" style="background: #26890c;" onclick="joinGame(false)">ПОЇХАЛИ</button>
+    <p id="loginErr" style="color: #ff6b81; font-weight:bold; margin-top: 10px; margin-bottom:0;"></p>
   </div>
 
   <div id="waitingScreen" class="card">
-    <h2 id="waitTitle">Ви в грі!</h2>
-    <p id="waitSub">Дивіться на головний екран...</p>
+    <h2 id="waitTitle" style="margin-top:0;">Ви в грі!</h2>
+    <p id="waitSub" style="margin-bottom:0; opacity:0.9;">Дивіться на головний екран...</p>
   </div>
 
-  <div id="gameScreen" style="width:100%;">
-    <h3 id="qIndexText" style="margin-bottom: 10px;">Питання 1</h3>
+  <div id="gameScreen">
+    <div class="question-box">
+      <div class="q-meta" id="qIndexText">Питання 1</div>
+      <p class="q-text" id="qQuestionText"></p>
+      <img id="qImage" class="q-img" style="display:none;" alt="">
+    </div>
     <div class="grid" id="playerGrid"></div>
   </div>
 
   <div id="resultScreen" class="card">
-    <h1 id="resTitle"></h1>
-    <p id="resScore"></p>
-    <h2 id="resRank" style="color:#f2a900; margin-top:15px;"></h2>
+    <h1 id="resTitle" style="margin-top:0;"></h1>
+    <p id="resScore" style="font-size:18px; font-weight:600;"></p>
+    <h2 id="resRank" style="color:#f2a900; margin-top:15px; margin-bottom:0;"></h2>
   </div>
 
   <div class="footer">by pogrebnyak</div>
 
   <script>
-    const socket = io();
+    const socket = io({
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000
+    });
+
     const urlParams = new URLSearchParams(window.location.search);
     const pinFromUrl = urlParams.get('pin');
+    let currentPin = pinFromUrl || sessionStorage.getItem('mk_pin') || '';
+    let currentName = sessionStorage.getItem('mk_name') || '';
+    let currentScore = 0;
 
-    if (pinFromUrl) {
-      document.getElementById('pinInput').value = pinFromUrl;
+    if (currentPin) document.getElementById('pinInput').value = currentPin;
+    if (currentName) document.getElementById('nameInput').value = currentName;
+
+    function updateBadge() {
+      if (currentName) {
+        const badge = document.getElementById('playerBadge');
+        badge.style.display = 'inline-block';
+        badge.innerText = `👤 ${currentName} • ${currentScore} балів`;
+      }
     }
 
-    function joinGame() {
-      const pin = document.getElementById('pinInput').value;
-      const name = document.getElementById('nameInput').value;
+    function escapeHtml(text) {
+      const div = document.createElement('div');
+      div.innerText = text || '';
+      return div.innerHTML;
+    }
+
+    function renderQuestion(data) {
+      document.getElementById('loginScreen').style.display = 'none';
+      document.getElementById('waitingScreen').style.display = 'none';
+      document.getElementById('resultScreen').style.display = 'none';
+      document.getElementById('gameScreen').style.display = 'flex';
+
+      const total = data.totalQuestions ? ` / ${data.totalQuestions}` : '';
+      document.getElementById('qIndexText').innerText = `Питання ${data.questionIndex}${total}`;
+      document.getElementById('qQuestionText').innerText = data.question || '';
+
+      const imgEl = document.getElementById('qImage');
+      if (data.image) {
+        imgEl.src = data.image;
+        imgEl.style.display = 'inline-block';
+      } else {
+        imgEl.style.display = 'none';
+      }
+
+      const grid = document.getElementById('playerGrid');
+      grid.innerHTML = '';
+
+      // Строгий порядок цветов как на экране ведущего/проектора:
+      // 0: Синий, 1: Красный, 2: Желтый, 3: Зеленый
+      const styles = [
+        { cls: 'blue', shape: '▲' },
+        { cls: 'red', shape: '◆' },
+        { cls: 'yellow', shape: '●' },
+        { cls: 'green', shape: '■' }
+      ];
+
+      const options = Array.isArray(data.options) && data.options.length > 0
+        ? data.options
+        : (data.type === 'true_false' ? ['Правда', 'Неправда'] : ['A', 'B', 'C', 'D']);
+
+      options.forEach((optText, idx) => {
+        const st = styles[idx] || styles[0];
+        const cleanText = String(optText || '');
+        const longClass = cleanText.length > 26 ? 'long-text' : '';
+
+        const btn = document.createElement('button');
+        btn.className = `ans-btn ${st.cls}`;
+        btn.onclick = () => submitAnswer(idx);
+        btn.innerHTML = `
+          <span class="ans-shape">${st.shape}</span>
+          <span class="ans-label ${longClass}">${escapeHtml(cleanText)}</span>
+        `;
+        grid.appendChild(btn);
+      });
+    }
+
+    function joinGame(isReconnect = false) {
+      const pin = document.getElementById('pinInput').value.trim();
+      const name = document.getElementById('nameInput').value.trim();
       if (!pin) return alert('Введіть PIN код!');
       if (!name) return alert('Введіть ім\'я!');
 
-      socket.emit('player-join', { pin, name }, (res) => {
+      socket.emit('player-join', { pin, name, isReconnect }, (res) => {
         if (res.success) {
+          currentPin = pin;
+          currentName = name;
+          currentScore = res.score || 0;
+          sessionStorage.setItem('mk_pin', pin);
+          sessionStorage.setItem('mk_name', name);
+          updateBadge();
+
           document.getElementById('loginScreen').style.display = 'none';
-          document.getElementById('waitingScreen').style.display = 'block';
+
+          if (res.questionActive && res.activeQuestion && !res.hasAnswered) {
+            renderQuestion(res.activeQuestion);
+          } else {
+            document.getElementById('waitingScreen').style.display = 'block';
+            if (res.hasAnswered) {
+              document.getElementById('waitTitle').innerText = 'Відповідь прийнято!';
+              document.getElementById('waitSub').innerText = 'Чекаємо інших гравців...';
+            } else {
+              document.getElementById('waitTitle').innerText = 'Ви в грі!';
+              document.getElementById('waitSub').innerText = 'Дивіться на головний екран...';
+            }
+          }
         } else {
-          document.getElementById('loginErr').innerText = res.message;
+          if (!isReconnect) {
+            document.getElementById('loginErr').innerText = res.message;
+          } else {
+            sessionStorage.removeItem('mk_pin');
+            sessionStorage.removeItem('mk_name');
+          }
         }
       });
     }
 
+    // Авто-восстановление при обрыве мобильного интернета или возврате во вкладку
+    socket.on('connect', () => {
+      if (currentPin && currentName && document.getElementById('loginScreen').style.display === 'none') {
+        joinGame(true);
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentPin && currentName) {
+        if (!socket.connected) socket.connect();
+        else if (document.getElementById('loginScreen').style.display === 'none') {
+          joinGame(true);
+        }
+      }
+    });
+
     socket.on('start-countdown', () => {
       document.getElementById('waitingScreen').style.display = 'block';
+      document.getElementById('resultScreen').style.display = 'none';
+      document.getElementById('gameScreen').style.display = 'none';
       document.getElementById('waitTitle').innerText = 'ПРИГОТУЙТЕСЯ!';
       document.getElementById('waitSub').innerText = 'Гра зараз розпочнеться...';
     });
 
     socket.on('show-question-player', (data) => {
-      document.getElementById('waitingScreen').style.display = 'none';
-      document.getElementById('resultScreen').style.display = 'none';
-      document.getElementById('gameScreen').style.display = 'block';
-      document.getElementById('qIndexText').innerText = `Питання ${data.questionIndex}`;
-
-      const grid = document.getElementById('playerGrid');
-      grid.innerHTML = '';
-
-      if (data.type === 'true_false') {
-        grid.style.gridTemplateColumns = '1fr 1fr';
-        grid.innerHTML = `
-          <button class="ans-btn blue" onclick="submitAnswer(0)">Правда</button>
-          <button class="ans-btn red" onclick="submitAnswer(1)">Неправда</button>
-        `;
-      } else {
-        grid.style.gridTemplateColumns = '1fr 1fr';
-        grid.innerHTML = `
-          <button class="ans-btn red" onclick="submitAnswer(0)"></button>
-          <button class="ans-btn blue" onclick="submitAnswer(1)"></button>
-          <button class="ans-btn yellow" onclick="submitAnswer(2)"></button>
-          <button class="ans-btn green" onclick="submitAnswer(3)"></button>
-        `;
-      }
+      renderQuestion(data);
     });
 
     function submitAnswer(idx) {
@@ -118,29 +336,36 @@
     }
 
     socket.on('answer-result', (data) => {
+      currentScore = data.score;
+      updateBadge();
       document.getElementById('waitingScreen').style.display = 'none';
+      document.getElementById('gameScreen').style.display = 'none';
       document.getElementById('resultScreen').style.display = 'block';
       if (data.isCorrect) {
         document.getElementById('resTitle').innerText = '🔥 ПРАВИЛЬНО!';
-        document.getElementById('resTitle').style.color = '#26890c';
+        document.getElementById('resTitle').style.color = '#2ecc71';
       } else {
         document.getElementById('resTitle').innerText = '❌ НЕВГАДАВ';
-        document.getElementById('resTitle').style.color = '#e21b3c';
+        document.getElementById('resTitle').style.color = '#ff6b81';
       }
       document.getElementById('resScore').innerText = `Ваші бали: ${data.score}`;
       document.getElementById('resRank').innerText = `Ви на ${data.rank} місці з ${data.total}!`;
     });
 
-    socket.on('round-ended', () => {
+    socket.on('question-ended', () => {
       setTimeout(() => {
-        document.getElementById('resultScreen').style.display = 'none';
-        document.getElementById('waitingScreen').style.display = 'block';
-        document.getElementById('waitTitle').innerText = 'Раунд завершено';
-        document.getElementById('waitSub').innerText = 'Дивіться на головний екран...';
-      }, 2000);
+        if (document.getElementById('gameScreen').style.display === 'none') {
+          document.getElementById('resultScreen').style.display = 'none';
+          document.getElementById('waitingScreen').style.display = 'block';
+          document.getElementById('waitTitle').innerText = 'Раунд завершено';
+          document.getElementById('waitSub').innerText = 'Дивіться на головний екран...';
+        }
+      }, 2500);
     });
 
     socket.on('kicked', () => {
+      sessionStorage.removeItem('mk_pin');
+      sessionStorage.removeItem('mk_name');
       alert('Ви були видалені ведучим!');
       location.reload();
     });
@@ -150,7 +375,7 @@
       document.getElementById('resultScreen').style.display = 'none';
       document.getElementById('gameScreen').style.display = 'none';
       document.getElementById('waitTitle').innerText = '🏆 Гра закінчена!';
-      document.getElementById('waitSub').innerText = 'Дякуємо за участь!';
+      document.getElementById('waitSub').innerText = `Ваш фінальний рахунок: ${currentScore} балів!`;
     });
   </script>
 </body>
